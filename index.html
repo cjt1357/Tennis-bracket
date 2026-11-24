@@ -133,15 +133,20 @@
           </div>
         </div>
 
-        <!-- Filter & Quick Actions -->
-        <div class="flex flex-wrap items-center justify-between gap-2 pb-3 mb-3 border-b border-gray-100">
+        <!-- Search & Filter -->
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-3 mb-3 border-b border-gray-100">
+          <div class="relative flex-1 sm:max-w-xs">
+            <i data-lucide="search" class="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+            <input id="memberSearchInput" type="text" placeholder="이름 검색..."
+              class="w-full pl-9 pr-8 py-1.5 rounded-lg border border-gray-200 bg-gray-50 focus:bg-white text-xs sm:text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-green-600" />
+            <button id="clearSearchBtn" type="button" class="hidden absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 p-0.5" title="검색 지우기">
+              <i data-lucide="x" class="w-3.5 h-3.5"></i>
+            </button>
+          </div>
           <div class="flex items-center gap-1.5 text-xs">
             <button type="button" data-filter="all" class="filter-btn px-2.5 py-1 rounded-full font-medium bg-green-100 text-green-900">전체</button>
             <button type="button" data-filter="attending" class="filter-btn px-2.5 py-1 rounded-full font-medium bg-gray-100 text-gray-600">참석만</button>
             <button type="button" data-filter="absent" class="filter-btn px-2.5 py-1 rounded-full font-medium bg-gray-100 text-gray-600">불참만</button>
-          </div>
-          <div class="flex items-center gap-2 text-xs">
-            <button id="allAttendBtn" type="button" class="text-green-700 hover:underline font-medium">모두 참석</button>
           </div>
         </div>
 
@@ -247,6 +252,21 @@
           </label>
         </div>
 
+        <!-- Fixed Pairs -->
+        <div class="pt-4 border-t border-gray-100 space-y-3">
+          <div>
+            <h3 class="text-sm font-semibold text-gray-800">고정 페어 설정 (대회 준비 등)</h3>
+            <p class="text-xs text-gray-500 mt-0.5">함께 복식 경기를 뛰어야 하는 페어를 지정하면 두 분 모두 참석하는 시간대에 같은 팀으로 우선 배정됩니다.</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <select id="fixedPairA" class="flex-1 min-w-[110px] px-2.5 py-2 rounded-lg border border-gray-200 bg-white text-xs sm:text-sm text-gray-800"></select>
+            <span class="text-xs font-bold text-gray-400">+</span>
+            <select id="fixedPairB" class="flex-1 min-w-[110px] px-2.5 py-2 rounded-lg border border-gray-200 bg-white text-xs sm:text-sm text-gray-800"></select>
+            <button id="addFixedPairBtn" type="button" class="px-3.5 py-2 rounded-lg bg-green-700 hover:bg-green-800 text-white text-xs sm:text-sm font-semibold transition">페어 추가</button>
+          </div>
+          <div id="fixedPairsList" class="flex flex-wrap gap-2"></div>
+        </div>
+
         <!-- Share & Sync Help -->
         <div class="pt-4 border-t border-gray-100">
           <div class="rounded-xl bg-green-50 border border-green-200 p-3.5 text-xs text-green-900 space-y-1.5">
@@ -301,6 +321,7 @@
         earlyPriority: true,
         noConsecutiveRest: true
       },
+      fixedPairs: [],
       members: [
         { id: 'm1', name: '강성환', attending: true, start: '18:00', end: '20:30', singlesPref: 'no' },
         { id: 'm2', name: '김승섭', attending: true, start: '18:00', end: '20:30', singlesPref: 'no' },
@@ -317,7 +338,9 @@
 
     const STORAGE_KEY = 'tennis_club_scheduler_v2';
     let state = loadState();
+    if (!Array.isArray(state.fixedPairs)) state.fixedPairs = [];
     let currentFilter = 'all';
+    let searchQuery = '';
     let currentTab = 'attendance';
     let currentSchedule = null;
     let modalAction = null;
@@ -383,6 +406,15 @@
     }
 
     // ===== Helpers =====
+    function getFixedPartnerId(memberId) {
+      if (!Array.isArray(state.fixedPairs)) return null;
+      for (const pair of state.fixedPairs) {
+        if (pair[0] === memberId) return pair[1];
+        if (pair[1] === memberId) return pair[0];
+      }
+      return null;
+    }
+
     function timeToIdx(t) {
       return TIME_POINTS.indexOf(t);
     }
@@ -514,8 +546,29 @@
         });
 
         scored.sort((a, b) => b.priority - a.priority);
-        const chosen = scored.slice(0, totalNeeded).map(x => x.member);
-        const chosenIds = new Set(chosen.map(m => m.id));
+        const hasDoubles = formats.includes(4);
+        const eligibleIds = new Set(eligible.map(m => m.id));
+        const chosen = [];
+        const chosenIds = new Set();
+
+        for (const item of scored) {
+          if (chosen.length >= totalNeeded) break;
+          const m = item.member;
+          if (chosenIds.has(m.id)) continue;
+
+          const partnerId = hasDoubles ? getFixedPartnerId(m.id) : null;
+          if (partnerId && eligibleIds.has(partnerId) && !chosenIds.has(partnerId) && (totalNeeded - chosen.length) >= 2) {
+            const partnerObj = eligible.find(x => x.id === partnerId);
+            if (partnerObj) {
+              chosen.push(m, partnerObj);
+              chosenIds.add(m.id);
+              chosenIds.add(partnerId);
+              continue;
+            }
+          }
+          chosen.push(m);
+          chosenIds.add(m.id);
+        }
         const resting = eligible.filter(m => !chosenIds.has(m.id)).map(m => m.id);
 
         // Assign chosen players into the decided courts (doubles first, singles with singles-preferring players)
@@ -605,19 +658,56 @@
         }
       }
 
-      // Remaining pool goes to doubles
+      // Remaining pool goes to doubles: keep fixed pairs together in the same group & team
+      const doublesGroups = [];
+      const pairedUnits = [];
+      const usedInUnits = new Set();
+      pool.forEach(m => {
+        if (usedInUnits.has(m.id)) return;
+        const pid = getFixedPartnerId(m.id);
+        const partner = pid ? pool.find(x => x.id === pid && !usedInUnits.has(x.id)) : null;
+        if (partner) {
+          pairedUnits.push([m, partner]);
+          usedInUnits.add(m.id);
+          usedInUnits.add(partner.id);
+        }
+      });
+      const singlesPool = pool.filter(m => !usedInUnits.has(m.id));
+
       for (let i = 0; i < doublesFormats.length; i++) {
-        const group = pool.splice(0, 4);
+        const group = [];
+        while (pairedUnits.length > 0 && group.length <= 2) {
+          group.push(...pairedUnits.shift());
+        }
+        while (group.length < 4 && singlesPool.length > 0) {
+          group.push(singlesPool.shift());
+        }
+        while (group.length < 4 && pairedUnits.length > 0) {
+          group.push(...pairedUnits.shift().slice(0, 4 - group.length));
+        }
         if (group.length === 4) {
-          // Evaluate 3 possible team splits: (0,1 vs 2,3), (0,2 vs 1,3), (0,3 vs 1,2)
           const splits = [
             [[group[0], group[1]], [group[2], group[3]]],
             [[group[0], group[2]], [group[1], group[3]]],
             [[group[0], group[3]], [group[1], group[2]]]
           ];
-          let bestSplit = splits[0];
+          // Filter splits that preserve any fixed pair inside this group
+          const groupIds = new Set(group.map(x => x.id));
+          const validSplits = splits.filter(([tA, tB]) => {
+            for (const m of group) {
+              const pid = getFixedPartnerId(m.id);
+              if (pid && groupIds.has(pid)) {
+                const inA = tA.some(x => x.id === m.id);
+                const partnerInA = tA.some(x => x.id === pid);
+                if (inA !== partnerInA) return false;
+              }
+            }
+            return true;
+          });
+          const candidateSplits = validSplits.length > 0 ? validSplits : splits;
+          let bestSplit = candidateSplits[0];
           let bestCost = Infinity;
-          splits.forEach(sp => {
+          candidateSplits.forEach(sp => {
             const [tA, tB] = sp;
             let cost = 0;
             cost += (ctx.partnerCount[tA[0].id][tA[1].id] || 0) * 15;
@@ -702,6 +792,30 @@
           }
         });
       });
+
+      // 4b. Fixed pairs penalty
+      if (Array.isArray(state.fixedPairs) && state.fixedPairs.length > 0) {
+        state.fixedPairs.forEach(([idA, idB]) => {
+          if (!memberMap[idA] || !memberMap[idB]) return;
+          res.slots.forEach(sl => {
+            if (!isMemberAvailableInSlot(memberMap[idA], sl.id) || !isMemberAvailableInSlot(memberMap[idB], sl.id)) return;
+            const hasDoubles = sl.courts.some(c => c.type === 'doubles');
+            if (!hasDoubles) return;
+            const pairedTogether = sl.courts.some(c =>
+              c.type === 'doubles' && (
+                (c.teamA.includes(idA) && c.teamA.includes(idB)) ||
+                (c.teamB.includes(idA) && c.teamB.includes(idB))
+              )
+            );
+            if (!pairedTogether) {
+              const aPlayed = res.slotPlayed[idA][sl.id];
+              const bPlayed = res.slotPlayed[idB][sl.id];
+              if (aPlayed && bPlayed) penalty += 3000;
+              else if (aPlayed || bPlayed) penalty += 1500;
+            }
+          });
+        });
+      }
 
       // 5. Repeat partners / opponents
       Object.values(res.partnerCount).forEach(obj => {
@@ -789,9 +903,11 @@
 
     function renderMembers() {
       const container = document.getElementById('memberList');
+      const q = searchQuery.trim().toLowerCase();
       const filtered = state.members.filter(m => {
-        if (currentFilter === 'attending') return m.attending;
-        if (currentFilter === 'absent') return !m.attending;
+        if (currentFilter === 'attending' && !m.attending) return false;
+        if (currentFilter === 'absent' && m.attending) return false;
+        if (q && !m.name.toLowerCase().includes(q)) return false;
         return true;
       });
 
@@ -815,6 +931,11 @@
                   ${m.attending ? '참석' : '불참'}
                 </button>
                 <span class="font-bold text-gray-900 text-sm sm:text-base">${escapeHtml(m.name)}</span>
+                ${(() => {
+                  const pid = getFixedPartnerId(m.id);
+                  const partner = pid ? state.members.find(x => x.id === pid) : null;
+                  return partner ? `<span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-purple-100 text-purple-800">고정페어: ${escapeHtml(partner.name)}</span>` : '';
+                })()}
                 ${isLateJoin ? `<span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-sky-100 text-sky-800">${m.start} 늦참</span>` : ''}
                 ${isEarlyLeave ? `<span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-800">${m.end} 조기퇴근</span>` : ''}
               </div>
@@ -837,6 +958,15 @@
                   <option value="no" ${m.singlesPref === 'no' ? 'selected' : ''}>단식 비선호</option>
                   <option value="neutral" ${m.singlesPref === 'neutral' ? 'selected' : ''}>단식 무관</option>
                   <option value="yes" ${m.singlesPref === 'yes' ? 'selected' : ''}>단식 선호</option>
+                </select>
+
+                <select data-action="change-fixed-pair" data-id="${m.id}" ${!m.attending ? 'disabled' : ''}
+                  class="px-2 py-1.5 rounded-lg border ${getFixedPartnerId(m.id) ? 'border-purple-300 bg-purple-50 text-purple-900 font-semibold' : 'border-gray-200 bg-white text-gray-700 font-medium'} text-xs disabled:opacity-50">
+                  <option value="">고정페어 없음</option>
+                  ${state.members.filter(other => other.id !== m.id).map(other => {
+                    const pid = getFixedPartnerId(m.id);
+                    return `<option value="${other.id}" ${pid === other.id ? 'selected' : ''}>페어: ${escapeHtml(other.name)}</option>`;
+                  }).join('')}
                 </select>
 
                 <button type="button" data-action="edit-member" data-id="${m.id}" class="p-1.5 text-gray-400 hover:text-gray-700 rounded-lg" title="이름 수정">
@@ -981,6 +1111,31 @@
       document.getElementById('optAllowSingles').checked = state.options.allowSingles;
       document.getElementById('optEarlyPriority').checked = state.options.earlyPriority;
       document.getElementById('optNoConsecutiveRest').checked = state.options.noConsecutiveRest;
+
+      const selA = document.getElementById('fixedPairA');
+      const selB = document.getElementById('fixedPairB');
+      const optsHtml = state.members.map(m => `<option value="${m.id}">${escapeHtml(m.name)}</option>`).join('');
+      selA.innerHTML = `<option value="">선수 1 선택</option>` + optsHtml;
+      selB.innerHTML = `<option value="">선수 2 선택</option>` + optsHtml;
+
+      const listEl = document.getElementById('fixedPairsList');
+      if (!state.fixedPairs || state.fixedPairs.length === 0) {
+        listEl.innerHTML = `<span class="text-xs text-gray-400">지정된 고정 페어가 없습니다.</span>`;
+      } else {
+        const memberMap = Object.fromEntries(state.members.map(m => [m.id, m]));
+        listEl.innerHTML = state.fixedPairs.map(([idA, idB], idx) => {
+          const nA = memberMap[idA]?.name || '?';
+          const nB = memberMap[idB]?.name || '?';
+          return `
+            <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-purple-50 border border-purple-200 text-xs font-semibold text-purple-900">
+              <span>${escapeHtml(nA)} · ${escapeHtml(nB)}</span>
+              <button type="button" data-action="remove-fixed-pair" data-index="${idx}" class="text-purple-500 hover:text-purple-800" title="페어 해제">
+                <i data-lucide="x" class="w-3.5 h-3.5"></i>
+              </button>
+            </span>
+          `;
+        }).join('');
+      }
     }
 
     function escapeHtml(str) {
@@ -1099,6 +1254,7 @@
         });
       } else if (action === 'delete-member') {
         state.members = state.members.filter(m => m.id !== id);
+        state.fixedPairs = (state.fixedPairs || []).filter(([a, b]) => a !== id && b !== id);
         saveState();
         currentSchedule = null;
         renderAll();
@@ -1123,6 +1279,17 @@
         member.end = sel.value;
       } else if (action === 'change-singles') {
         member.singlesPref = sel.value;
+      } else if (action === 'change-fixed-pair') {
+        const partnerId = sel.value;
+        state.fixedPairs = (state.fixedPairs || []).filter(([a, b]) => a !== id && b !== id);
+        if (partnerId) {
+          state.fixedPairs = state.fixedPairs.filter(([a, b]) => a !== partnerId && b !== partnerId);
+          state.fixedPairs.push([id, partnerId]);
+          const partnerObj = state.members.find(x => x.id === partnerId);
+          showToast(`${member.name} · ${partnerObj ? partnerObj.name : ''} 고정 페어로 설정되었습니다.`);
+        } else {
+          showToast(`${member.name} 고정 페어가 해제되었습니다.`);
+        }
       }
       saveState();
       currentSchedule = null;
@@ -1192,12 +1359,43 @@
       });
     });
 
-    document.getElementById('allAttendBtn').addEventListener('click', () => {
-      state.members.forEach(m => { m.attending = true; });
+    document.getElementById('memberSearchInput').addEventListener('input', e => {
+      searchQuery = e.target.value;
+      document.getElementById('clearSearchBtn').classList.toggle('hidden', !searchQuery);
+      renderMembers();
+      lucide.createIcons();
+    });
+
+    document.getElementById('clearSearchBtn').addEventListener('click', () => {
+      searchQuery = '';
+      document.getElementById('memberSearchInput').value = '';
+      document.getElementById('clearSearchBtn').classList.add('hidden');
+      renderMembers();
+      lucide.createIcons();
+    });
+
+    document.getElementById('addFixedPairBtn').addEventListener('click', () => {
+      const idA = document.getElementById('fixedPairA').value;
+      const idB = document.getElementById('fixedPairB').value;
+      if (!idA || !idB) return showToast('두 명을 모두 선택해주세요.');
+      if (idA === idB) return showToast('서로 다른 두 명을 선택해주세요.');
+      state.fixedPairs = (state.fixedPairs || []).filter(([a, b]) => a !== idA && b !== idA && a !== idB && b !== idB);
+      state.fixedPairs.push([idA, idB]);
       saveState();
       currentSchedule = null;
       renderAll();
-      showToast('모든 회원을 참석으로 변경했습니다.');
+      showToast('고정 페어가 추가되었습니다.');
+    });
+
+    document.getElementById('fixedPairsList').addEventListener('click', e => {
+      const btn = e.target.closest('button[data-action="remove-fixed-pair"]');
+      if (!btn) return;
+      const idx = Number(btn.dataset.index);
+      state.fixedPairs.splice(idx, 1);
+      saveState();
+      currentSchedule = null;
+      renderAll();
+      showToast('고정 페어가 해제되었습니다.');
     });
 
 
